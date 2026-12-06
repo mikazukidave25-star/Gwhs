@@ -743,6 +743,10 @@ impl VoiceConn {
             bytes: 0,
             last_sr: Instant::now(),
             ssrc: video_ssrc,
+            last_log: Instant::now(),
+            last_pkts: 0,
+            frames: 0,
+            enc_frames: 0,
         };
         let mut buf: Vec<u8> = Vec::new();
         let mut cur_frame: Vec<Vec<u8>> = Vec::new();
@@ -792,11 +796,17 @@ impl VoiceConn {
             annex_b.extend_from_slice(&[0, 0, 0, 1]);
             annex_b.extend_from_slice(n);
         }
+        let mut encrypted = false;
         if let Some(enc) = self.dave_encrypt(true, &annex_b) {
             let parsed = split_annexb(&enc);
             if !parsed.is_empty() {
                 nalus = parsed;
+                encrypted = true;
             }
+        }
+        st.frames += 1;
+        if encrypted {
+            st.enc_frames += 1;
         }
 
         let total = nalus.len();
@@ -837,6 +847,19 @@ impl VoiceConn {
         if now.duration_since(st.last_sr) >= Duration::from_secs(1) {
             self.send_rtcp_sr(cipher, st.ssrc, st.ts, st.pkts, st.bytes);
             st.last_sr = now;
+        }
+        if now.duration_since(st.last_log) >= Duration::from_secs(10) {
+            info(&format!(
+                "[{}] video: {} paket, {} frame ({} terenkripsi DAVE) per 10 dtk (normal ~300 frame)",
+                self.label,
+                st.pkts.wrapping_sub(st.last_pkts),
+                st.frames,
+                st.enc_frames
+            ));
+            st.last_log = now;
+            st.last_pkts = st.pkts;
+            st.frames = 0;
+            st.enc_frames = 0;
         }
         if st.next_time > now {
             thread::sleep(st.next_time - now);
@@ -1003,4 +1026,8 @@ struct VideoState {
     bytes: u32,
     last_sr: Instant,
     ssrc: u32,
+    last_log: Instant,
+    last_pkts: u32,
+    frames: u32,
+    enc_frames: u32,
 }

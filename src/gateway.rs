@@ -786,6 +786,8 @@ impl Gateway {
             "VOICE_SERVER_UPDATE" => self.on_voice_server(d),
             "STREAM_CREATE" => self.on_stream_create(d),
             "STREAM_UPDATE" => {
+                let txt: String = d.to_string().chars().take(220).collect();
+                info(&format!("gateway: STREAM_UPDATE {}", txt));
                 if let Some(ids) = d["viewer_ids"].as_array() {
                     let mut g = self.g.lock().unwrap();
                     let uid = g.user_id.clone();
@@ -793,7 +795,11 @@ impl Gateway {
                 }
             }
             "STREAM_SERVER_UPDATE" => self.on_stream_server(d),
-            "STREAM_DELETE" => self.on_stream_delete(),
+            "STREAM_DELETE" => {
+                let txt: String = d.to_string().chars().take(220).collect();
+                warn("gateway", &format!("STREAM_DELETE {}", txt));
+                self.on_stream_delete();
+            }
             "VOICE_CONNECTION_STATUS" => {
                 let st = s_of(&d["state"]);
                 if !st.is_empty() {
