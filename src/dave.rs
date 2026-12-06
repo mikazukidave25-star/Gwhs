@@ -83,8 +83,9 @@ mod backend {
 
     impl Inner {
         pub fn init(&mut self, version: u16, user_id: u64, group_id: u64) -> Option<Vec<u8>> {
-            let mut s = davey::DaveSession::new(version, user_id, group_id, None).ok()?;
-            let pkg = s.get_serialized_key_package().ok();
+            let ver = std::num::NonZeroU16::new(version)?;
+            let mut s = davey::DaveSession::new(ver, user_id, group_id, None).ok()?;
+            let pkg = s.create_key_package().ok();
             self.session = Some(s);
             pkg
         }
