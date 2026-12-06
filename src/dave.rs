@@ -60,6 +60,11 @@ impl Dave {
         self.has_session && self.inner.process_welcome(data, users)
     }
 
+    /// Grup MLS sudah terbentuk dan enkripsi aktif?
+    pub fn ready(&self) -> bool {
+        self.has_session && self.inner.ready()
+    }
+
     /// Enkripsi frame media. None = kirim apa adanya (passthrough / grup belum siap).
     pub fn encrypt(&mut self, video: bool, data: &[u8]) -> Option<Vec<u8>> {
         if self.version == 0 || !self.has_session {
@@ -129,6 +134,10 @@ mod backend {
             }
         }
 
+        pub fn ready(&self) -> bool {
+            self.session.as_ref().map(|s| s.is_ready()).unwrap_or(false)
+        }
+
         pub fn encrypt(&mut self, video: bool, data: &[u8]) -> Option<Vec<u8>> {
             let s = self.session.as_mut()?;
             if !s.is_ready() {
@@ -163,6 +172,9 @@ mod backend {
             false
         }
         pub fn process_welcome(&mut self, _d: &[u8], _u: &HashSet<u64>) -> bool {
+            false
+        }
+        pub fn ready(&self) -> bool {
             false
         }
         pub fn encrypt(&mut self, _v: bool, _d: &[u8]) -> Option<Vec<u8>> {

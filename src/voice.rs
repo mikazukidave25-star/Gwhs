@@ -193,6 +193,10 @@ impl VoiceConn {
         }
     }
 
+    pub fn dave_ready(&self) -> bool {
+        self.dave.lock().unwrap().ready()
+    }
+
     fn dave_encrypt(&self, video: bool, data: &[u8]) -> Option<Vec<u8>> {
         self.dave.lock().unwrap().encrypt(video, data)
     }
@@ -325,6 +329,7 @@ impl VoiceConn {
                 p.mode = mode2.clone();
             }
             self.dave.lock().unwrap().version = dv;
+            info(&format!("[{}] dave: protocol version dari server = {}", self.label, dv));
             ok(
                 &self.label,
                 &format!("media route ready (audio={}, video={}, mode={})", a_codec, v_codec, mode2),
@@ -510,10 +515,16 @@ impl VoiceConn {
                 match b_op {
                     25 => {
                         self.dave.lock().unwrap().set_external_sender(body);
+                        info(&format!("[{}] dave: external sender diterima ({} byte)", self.label, body.len()));
                     }
                     27 => {
                         let users = self.connected_users.lock().unwrap().clone();
                         let commit = self.dave.lock().unwrap().process_proposals(body, &users);
+                        info(&format!(
+                            "[{}] dave: proposals diproses, commit {}",
+                            self.label,
+                            if commit.is_some() { "dikirim" } else { "TIDAK ADA (gagal?)" }
+                        ));
                         if let (Some(c), Some(ws)) = (commit, self.ws()) {
                             let mut m = vec![28u8];
                             m.extend_from_slice(&c);
@@ -536,6 +547,15 @@ impl VoiceConn {
                                 d.process_welcome(payload, &users)
                             }
                         };
+                        let rdy = self.dave.lock().unwrap().ready();
+                        info(&format!(
+                            "[{}] dave: {} transisi {} -> {} (grup siap: {})",
+                            self.label,
+                            if b_op == 29 { "commit" } else { "welcome" },
+                            t_id,
+                            if okk { "OK" } else { "GAGAL" },
+                            rdy
+                        ));
                         if !okk {
                             if t_id != 0 {
                                 self.send_json(json!({"op": 31, "d": {"transition_id": t_id}}));

@@ -452,12 +452,19 @@ impl Gateway {
     }
 
     fn status_loop(self: Arc<Self>) {
+        let mut tick: u32 = 0;
         while self.running.load(Ordering::SeqCst) {
             for _ in 0..100 {
                 if !self.running.load(Ordering::SeqCst) {
                     return;
                 }
                 sleep_ms(100);
+            }
+            tick += 1;
+            if tick % 6 == 1 {
+                let v = self.voice_conn.lock().unwrap().as_ref().map(|c| c.dave_ready());
+                let st = self.stream_conn.lock().unwrap().as_ref().map(|c| c.dave_ready());
+                info(&format!("dave siap? voice={:?} stream={:?} (Some(false) = enkripsi belum aktif)", v, st));
             }
             let counted = self.g.lock().unwrap().counted_seconds;
             let timer = format_timer(counted);
