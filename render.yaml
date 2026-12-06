@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: badge-stream-rust
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: CF_COOKIE
+        sync: false
+      - key: CHANNEL_ID
+        sync: false
+      - key: VIEWER_TOKEN
+        sync: false
+      - key: RUN_GAMES
+        value: "false"
+      - key: GAMES_COUNT
+        value: ""
+      - key: GAMES_HOURS
+        value: "1"
+      - key: RPC_TOKENS
+        sync: false
