@@ -37,6 +37,12 @@ pub struct Viewer {
     ws: Mutex<Option<Arc<Ws>>>,
     is_watching: AtomicBool,
     sequence: Mutex<Option<i64>>,
+    session_id: Mutex<String>,
+    gw_session: Mutex<String>,
+    rtc_server_id: Mutex<String>,
+    rtc_endpoint: Mutex<String>,
+    voice: Mutex<Option<Arc<VoiceConn>>>,
+    rtc: Mutex<Option<Arc<VoiceConn>>>,
 }
 
 impl Viewer {
@@ -52,7 +58,24 @@ impl Viewer {
             ws: Mutex::new(None),
             is_watching: AtomicBool::new(false),
             sequence: Mutex::new(None),
+            session_id: Mutex::new(String::new()),
+            gw_session: Mutex::new(String::new()),
+            rtc_server_id: Mutex::new(String::new()),
+            rtc_endpoint: Mutex::new(String::new()),
+            voice: Mutex::new(None),
+            rtc: Mutex::new(None),
         })
+    }
+
+    fn close_conns(&self) {
+        if let Some(c) = self.rtc.lock().unwrap().take() {
+            c.close();
+        }
+        if let Some(c) = self.voice.lock().unwrap().take() {
+            c.close();
+        }
+        self.rtc_endpoint.lock().unwrap().clear();
+        self.is_watching.store(false, Ordering::SeqCst);
     }
 
     pub fn start(self: &Arc<Self>, guild_id: &str, channel_id: &str) {
@@ -92,6 +115,7 @@ impl Viewer {
 
     fn run(self: Arc<Self>) {
         while self.running.load(Ordering::SeqCst) {
+            self.close_conns();
             if let Ok(ws) = Ws::connect(GATEWAY_HOST, 443, GATEWAY_PATH) {
                 let ws = Arc::new(ws);
                 *self.ws.lock().unwrap() = Some(ws.clone());
@@ -136,22 +160,60 @@ impl Viewer {
                             ws.send_json(&json!({"op": 1, "d": seq}));
                             last_hb = Instant::now();
                         }
-                        0 => {
-                            if t == "READY" {
+                        0 => match t.as_str() {
+                            "READY" => {
                                 let u = &d["user"];
                                 *self.user_id.lock().unwrap() = s_of(&u["id"]);
+                                *self.gw_session.lock().unwrap() = s_of(&d["session_id"]);
                                 let name = u["username"].as_str().unwrap_or("alt").to_string();
                                 *self.username.lock().unwrap() = name.clone();
                                 ok("viewer", &format!("alt account connected ({})", name));
                                 let ch = self.channel_id.lock().unwrap().clone();
                                 self.voice_state(&ws, Some(ch.clone()));
                                 ok("viewer", &format!("alt account joined voice channel #{}", ch));
-                                let key = self.stream_key.lock().unwrap().clone();
-                                if !key.is_empty() {
-                                    sleep_ms(1000);
-                                    self.watch(&key);
+                            }
+                            "VOICE_STATE_UPDATE" => {
+                                let me_id = self.user_id.lock().unwrap().clone();
+                                if s_of(&d["user_id"]) == me_id && !s_of(&d["channel_id"]).is_empty() {
+                                    *self.session_id.lock().unwrap() = s_of(&d["session_id"]);
                                 }
-                            } else if t == "STREAM_CREATE" {
+                            }
+                            "VOICE_SERVER_UPDATE" => {
+                                let token = s_of(&d["token"]);
+                                let endpoint = s_of(&d["endpoint"]);
+                                if !token.is_empty() && !endpoint.is_empty() {
+                                    if let Some(old) = self.voice.lock().unwrap().take() {
+                                        old.close();
+                                    }
+                                    let gid = self.guild_id.lock().unwrap().clone();
+                                    let cid = self.channel_id.lock().unwrap().clone();
+                                    let uid = self.user_id.lock().unwrap().clone();
+                                    let mut sid = self.session_id.lock().unwrap().clone();
+                                    if sid.is_empty() {
+                                        sid = self.gw_session.lock().unwrap().clone();
+                                    }
+                                    let conn = VoiceConn::new(&endpoint, &gid, &uid, &sid, &token, "viewer_voice", false, "", &cid);
+                                    if conn.connect() {
+                                        conn.start_heartbeat();
+                                        conn.send_speaking(false);
+                                        conn.start_silence_pump();
+                                        ok("viewer", "alt voice connection established (peserta voice sungguhan)");
+                                        *self.voice.lock().unwrap() = Some(conn);
+                                        let key = self.stream_key.lock().unwrap().clone();
+                                        if !key.is_empty() {
+                                            sleep_ms(800);
+                                            self.watch(&key);
+                                        }
+                                    } else {
+                                        warn("viewer", "alt voice handshake failed");
+                                    }
+                                }
+                            }
+                            "STREAM_CREATE" => {
+                                let rtc = s_of(&d["rtc_server_id"]);
+                                if !rtc.is_empty() {
+                                    *self.rtc_server_id.lock().unwrap() = rtc;
+                                }
                                 let key = s_of(&d["stream_key"]);
                                 let cur = self.stream_key.lock().unwrap().clone();
                                 if !key.is_empty() && (cur.is_empty() || key == cur) {
@@ -159,7 +221,61 @@ impl Viewer {
                                     self.watch(&key);
                                 }
                             }
-                        }
+                            "STREAM_SERVER_UPDATE" => {
+                                let token = s_of(&d["token"]);
+                                let endpoint = s_of(&d["endpoint"]);
+                                if token.is_empty() || endpoint.is_empty() {
+                                    continue;
+                                }
+                                let same = *self.rtc_endpoint.lock().unwrap() == endpoint
+                                    && self
+                                        .rtc
+                                        .lock()
+                                        .unwrap()
+                                        .as_ref()
+                                        .map(|c| c.running.load(Ordering::SeqCst))
+                                        .unwrap_or(false);
+                                if same {
+                                    continue;
+                                }
+                                if let Some(old) = self.rtc.lock().unwrap().take() {
+                                    old.close();
+                                }
+                                let gid = self.guild_id.lock().unwrap().clone();
+                                let cid = self.channel_id.lock().unwrap().clone();
+                                let uid = self.user_id.lock().unwrap().clone();
+                                let mut sid = self.session_id.lock().unwrap().clone();
+                                if sid.is_empty() {
+                                    sid = self.gw_session.lock().unwrap().clone();
+                                }
+                                let key = if s_of(&d["stream_key"]).is_empty() {
+                                    self.stream_key.lock().unwrap().clone()
+                                } else {
+                                    s_of(&d["stream_key"])
+                                };
+                                let target = [
+                                    self.rtc_server_id.lock().unwrap().clone(),
+                                    s_of(&d["rtc_server_id"]),
+                                    s_of(&d["guild_id"]),
+                                    gid,
+                                    cid.clone(),
+                                ]
+                                .into_iter()
+                                .find(|x| !x.is_empty())
+                                .unwrap_or_default();
+                                let conn = VoiceConn::new(&endpoint, &target, &uid, &sid, &token, "viewer_rtc", true, &key, &cid);
+                                conn.viewer.store(true, Ordering::SeqCst);
+                                if conn.connect() {
+                                    conn.start_heartbeat();
+                                    ok("viewer", "alt stream connection established (menonton stream sungguhan)");
+                                    *self.rtc_endpoint.lock().unwrap() = endpoint;
+                                    *self.rtc.lock().unwrap() = Some(conn);
+                                } else {
+                                    warn("viewer", "alt stream connection handshake failed");
+                                }
+                            }
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }
@@ -173,6 +289,7 @@ impl Viewer {
 
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+        self.close_conns();
         if let Some(ws) = self.ws.lock().unwrap().clone() {
             if !ws.is_closed() {
                 self.voice_state(&ws, None);

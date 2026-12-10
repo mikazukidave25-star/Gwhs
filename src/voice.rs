@@ -40,6 +40,7 @@ pub struct VoiceConn {
     pub is_stream: bool,
     pub stream_key: String,
     pub channel_id: String,
+    pub viewer: AtomicBool,
 
     ws: Mutex<Option<Arc<Ws>>>,
     udp: Mutex<Option<Arc<UdpSocket>>>,
@@ -131,6 +132,7 @@ impl VoiceConn {
             is_stream,
             stream_key: stream_key.to_string(),
             channel_id: channel_id.to_string(),
+            viewer: AtomicBool::new(false),
             ws: Mutex::new(None),
             udp: Mutex::new(None),
             params: Mutex::new(Params::default()),
@@ -234,7 +236,9 @@ impl VoiceConn {
                 identify["stream_key"] = json!(self.stream_key);
             }
             identify["video"] = json!(true);
-            identify["streams"] = json!([{ "type": "screen", "rid": "100", "quality": 100 }]);
+            if !self.viewer.load(Ordering::SeqCst) {
+                identify["streams"] = json!([{ "type": "screen", "rid": "100", "quality": 100 }]);
+            }
         }
         ws.send_json(&json!({ "op": 0, "d": identify }));
 
@@ -637,6 +641,14 @@ impl VoiceConn {
             warn("stream", &format!("video file not found at {}, falling back to silence", video_path));
             return false;
         }
+        let size = std::fs::metadata(video_path).map(|m| m.len()).unwrap_or(0);
+        if size < 100_000 {
+            err(
+                "stream",
+                &format!("video terlalu kecil ({} byte): file rusak / upload tidak lengkap, stream akan kosong", size),
+            );
+            return false;
+        }
         let p = self.params();
         if p.secret_key.len() < 32 || self.udp().is_none() {
             warn("stream", "encryption key or udp socket missing, falling back to silence");
@@ -783,6 +795,9 @@ impl VoiceConn {
         }
         if !cur_frame.is_empty() {
             self.send_frame(&cipher, &mut st, cur_frame);
+        }
+        if self.pump_running.load(Ordering::SeqCst) {
+            warn(&self.label, "ffmpeg (video) berhenti sendiri: file video rusak atau tidak bisa dibaca?");
         }
     }
 
@@ -970,6 +985,9 @@ impl VoiceConn {
                     }
                 }
             }
+        }
+        if self.pump_running.load(Ordering::SeqCst) {
+            warn(&self.label, "ffmpeg (audio) berhenti sendiri: file video rusak atau tidak bisa dibaca?");
         }
     }
 
