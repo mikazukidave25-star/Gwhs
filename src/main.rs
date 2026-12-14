@@ -5,6 +5,7 @@
 //!   VIEWER_TOKEN                               (opsional, token alt viewer)
 //!   RUN_GAMES=true  GAMES_COUNT  GAMES_HOURS   (opsional, klaim games sekali, paralel dengan stream)
 //!   RPC_TOKENS=tok1,tok2                       (opsional, status "Playing")
+//!   RPC_ONLY=true                              (hanya jalankan RPC, abaikan stream/games)
 //!   PORT                                       (otomatis dari Render, health check)
 mod common;
 mod dave;
@@ -150,6 +151,24 @@ fn run_once(state: &Shared, channel: &str) {
 }
 
 fn main() {
+    // Mode RPC saja: tanpa stream, games, ffmpeg, maupun DISCORD_TOKEN/CF_COOKIE/CHANNEL_ID
+    if matches!(env("RPC_ONLY").to_lowercase().as_str(), "1" | "true" | "yes") {
+        let list: Vec<String> = env("RPC_TOKENS")
+            .split(|c| c == ',' || c == '\n')
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if list.is_empty() {
+            eprintln!("RPC_ONLY aktif tapi RPC_TOKENS kosong");
+            std::process::exit(1);
+        }
+        thread::spawn(serve_health);
+        rpc::start(list);
+        loop {
+            thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
     let token = env("DISCORD_TOKEN");
     let cookie = env("CF_COOKIE");
     let channel = env("CHANNEL_ID");

@@ -32,6 +32,7 @@ pub struct Params {
 pub struct VoiceConn {
     pub host: String,
     pub port: u16,
+    pub path: String,
     pub server_id: String,
     pub user_id: String,
     pub session_id: String,
@@ -117,13 +118,19 @@ impl VoiceConn {
             .replace("https://", "")
             .trim_end_matches('/')
             .to_string();
-        let (host, port) = match cleaned.split_once(':') {
+        // Endpoint bisa berbentuk "host:port" atau "host:443/<id>" (ada path)
+        let (hostport, path) = match cleaned.split_once('/') {
+            Some((h, p)) => (h.to_string(), p.to_string()),
+            None => (cleaned.clone(), String::new()),
+        };
+        let (host, port) = match hostport.split_once(':') {
             Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(443)),
-            None => (cleaned.clone(), 443),
+            None => (hostport.clone(), 443),
         };
         Arc::new(VoiceConn {
             host,
             port,
+            path,
             server_id: server_id.to_string(),
             user_id: user_id.to_string(),
             session_id: session_id.to_string(),
@@ -205,7 +212,12 @@ impl VoiceConn {
 
     // ------------------------------------------------------------ handshake
     pub fn connect(self: &Arc<Self>) -> bool {
-        let ws = match Ws::connect(&self.host, self.port, "/?v=7") {
+        let ws_path = if self.path.is_empty() {
+            "/?v=7".to_string()
+        } else {
+            format!("/{}?v=7", self.path)
+        };
+        let ws = match Ws::connect(&self.host, self.port, &ws_path) {
             Ok(w) => Arc::new(w),
             Err(e) => {
                 err(&self.label, &format!("ws connect failed: {}", e));
