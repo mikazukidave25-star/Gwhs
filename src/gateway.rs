@@ -110,7 +110,7 @@ impl Viewer {
         let gid = self.guild_id.lock().unwrap().clone();
         ws.send_json(&json!({"op": 4, "d": {
             "guild_id": gid, "channel_id": channel,
-            "self_mute": true, "self_deaf": true, "self_video": false }}));
+            "self_mute": true, "self_deaf": false, "self_video": false }}));
     }
 
     fn run(self: Arc<Self>) {
@@ -406,7 +406,7 @@ impl Gateway {
         let vo = VOICE_ONLY.load(Ordering::SeqCst);
         json!({"op": 4, "d": {
             "guild_id": g.guild_id, "channel_id": g.channel_id,
-            "self_mute": vo, "self_deaf": vo, "self_video": false }})
+            "self_mute": vo, "self_deaf": false, "self_video": false }})
     }
 
     fn lookup_channel(&self, channel_id: &str) -> (String, String, Option<i64>) {
