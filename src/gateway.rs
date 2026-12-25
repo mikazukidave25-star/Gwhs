@@ -403,9 +403,10 @@ impl Gateway {
 
     fn join_voice_payload(&self) -> Value {
         let g = self.g.lock().unwrap();
+        let vo = VOICE_ONLY.load(Ordering::SeqCst);
         json!({"op": 4, "d": {
             "guild_id": g.guild_id, "channel_id": g.channel_id,
-            "self_mute": false, "self_deaf": false, "self_video": false }})
+            "self_mute": vo, "self_deaf": vo, "self_video": false }})
     }
 
     fn lookup_channel(&self, channel_id: &str) -> (String, String, Option<i64>) {
@@ -525,7 +526,9 @@ impl Gateway {
         }
 
         let viewer_token = self.state.lock().unwrap().viewer_token.clone();
-        if !viewer_token.trim().is_empty() {
+        if VOICE_ONLY.load(Ordering::SeqCst) {
+            info("mode voice saja: viewer alt tidak dipakai");
+        } else if !viewer_token.trim().is_empty() {
             info("viewer: launching automated alt viewer account...");
             let v = Viewer::new(&viewer_token);
             v.start(&target_gd, &target_ch);
@@ -582,6 +585,15 @@ impl Gateway {
                 let v = self.voice_conn.lock().unwrap().as_ref().map(|c| c.dave_ready());
                 let st = self.stream_conn.lock().unwrap().as_ref().map(|c| c.dave_ready());
                 info(&format!("dave siap? voice={:?} stream={:?} (Some(false) = enkripsi belum aktif)", v, st));
+            }
+            if VOICE_ONLY.load(Ordering::SeqCst) {
+                let up = now_secs() - self.g.lock().unwrap().start_time;
+                if self.voice_connected.load(Ordering::SeqCst) {
+                    live("voice", &format!("🎧 voice only (tanpa share screen) · online {}", format_timer(up)));
+                } else {
+                    live("voice", "⏳ reconnecting...");
+                }
+                continue;
             }
             let counted = self.g.lock().unwrap().counted_seconds;
             let timer = format_timer(counted);
@@ -1009,9 +1021,13 @@ impl Gateway {
             conn.start_silence_pump();
             self.voice_connected.store(true, Ordering::SeqCst);
             ok("voice", &format!("voice connection established (ssrc={})", conn.params().ssrc));
-            sleep_ms(500);
-            info("requesting Go Live stream (op 18 Stream Create)...");
-            self.request_go_live();
+            if VOICE_ONLY.load(Ordering::SeqCst) {
+                ok("voice", "mode voice saja: tidak membuat Go Live / share screen");
+            } else {
+                sleep_ms(500);
+                info("requesting Go Live stream (op 18 Stream Create)...");
+                self.request_go_live();
+            }
         } else {
             err("voice", "voice WebSocket handshake FAILED, retrying in 3s...");
             let me = self.clone();

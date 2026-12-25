@@ -5,6 +5,7 @@
 //!   VIEWER_TOKEN                               (opsional, token alt viewer)
 //!   RUN_GAMES=true  GAMES_COUNT  GAMES_HOURS   (opsional, klaim games sekali, paralel dengan stream)
 //!   RPC_TOKENS=tok1,tok2                       (opsional, status "Playing")
+//!   VOICE_ONLY=true                            (opsional, hanya masuk voice, tanpa Go Live)
 //!   RPC_ONLY=true                              (hanya jalankan RPC, abaikan stream/games)
 //!   PORT                                       (otomatis dari Render, health check)
 mod common;
@@ -183,9 +184,16 @@ fn main() {
         std::process::exit(1);
     }
 
+    let voice_only = matches!(env("VOICE_ONLY").to_lowercase().as_str(), "1" | "true" | "yes");
+    if voice_only {
+        VOICE_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+        println!("[runner] VOICE_ONLY aktif: hanya masuk voice channel, tanpa share screen");
+    }
     thread::spawn(serve_health);
     thread::spawn(watchdog);
-    check_video();
+    if !voice_only {
+        check_video();
+    }
 
     let state: Shared = Arc::new(Mutex::new(State::load()));
     {

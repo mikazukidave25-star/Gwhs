@@ -1,5 +1,6 @@
 //! Konstanta, state (session.json), helper HTTP, dan logging.
 use std::fs;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -7,6 +8,9 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+/// true = hanya masuk voice channel, tanpa Go Live / share screen
+pub static VOICE_ONLY: AtomicBool = AtomicBool::new(false);
 
 pub const STATE_FILE: &str = "session.json";
 pub const ME_URL: &str = "https://discord.com/api/v9/users/@me?with_analytics_token=true";
